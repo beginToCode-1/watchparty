@@ -20,7 +20,7 @@ const SLOT_SCREEN = 2;
 const SLOT_SCREEN_AUDIO = 3;
 const IDLE_CLOSE_MS = 30_000;
 const DISCONNECT_GRACE_MS = 5_000;
-const RESTART_WINDOW_MS = 60_000;
+const CONNECT_TIMEOUT_MS = 15_000;
 const TURN_REFRESH_EARLY_S = 300;
 const TURN_RETRY_MS = 30_000;
 const VAD_TICK_MS = 20;
@@ -50,7 +50,7 @@ interface Peer {
   pendingIce: RTCIceCandidateInit[];
   idleTimer: ReturnType<typeof setTimeout> | null;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
-  restarts: number[];
+  watchdog: ReturnType<typeof setTimeout> | null;
   sinks: HTMLAudioElement[];
   voice: { src: MediaStreamAudioSourceNode; gain: GainNode; analyser: AnalyserNode } | null;
   screenAudio: { src: MediaStreamAudioSourceNode; gain: GainNode } | null;
@@ -588,6 +588,7 @@ class MeshManager {
     const iceServers = await this.iceServers;
     if (this.destroyed || this.peers.has(id)) return;
     const peer = this.createPeer(id, true, iceServers);
+    this.armWatchdog(peer); // the first offer/answer can be lost (e.g. the other side is mid-reconnect)
     for (let slot = 0; slot < 4; slot++) {
       const t = peer.pc.addTransceiver(slot === SLOT_MIC || slot === SLOT_SCREEN_AUDIO ? 'audio' : 'video', {
         direction: 'sendrecv',
@@ -607,7 +608,7 @@ class MeshManager {
       pendingIce: this.orphanIce.get(id) ?? [],
       idleTimer: null,
       disconnectTimer: null,
-      restarts: [],
+      watchdog: null,
       sinks: [],
       voice: null,
       screenAudio: null,
@@ -716,7 +717,11 @@ class MeshManager {
       clearTimeout(peer.disconnectTimer);
       peer.disconnectTimer = null;
     }
-    if (state === 'connected') void this.tuneEncodings(peer);
+    if (state === 'connected') {
+      if (peer.watchdog) clearTimeout(peer.watchdog);
+      peer.watchdog = null;
+      void this.tuneEncodings(peer);
+    }
     if (!peer.initiator) return;
     if (state === 'disconnected' && !peer.disconnectTimer) {
       peer.disconnectTimer = setTimeout(() => {
@@ -724,18 +729,23 @@ class MeshManager {
         if (peer.pc.connectionState === 'disconnected') peer.pc.restartIce();
       }, DISCONNECT_GRACE_MS);
     } else if (state === 'failed') {
-      const now = Date.now();
-      peer.restarts = peer.restarts.filter((t) => now - t < RESTART_WINDOW_MS);
-      if (peer.restarts.length >= 2) {
-        // Restarts keep failing: rebuild the pair from scratch with fresh TURN credentials.
-        this.closePeer(peer.id);
-        this.iceServers = this.fetchIce();
-        this.sync();
-        return;
-      }
-      peer.restarts.push(now);
       peer.pc.restartIce();
     }
+    if (state === 'disconnected' || state === 'failed') this.armWatchdog(peer);
+  }
+
+  /**
+   * Initiator only: a pair not connected within CONNECT_TIMEOUT_MS is rebuilt from scratch. ICE restarts alone can
+   * wedge for good (a lost offer leaves the PC in have-local-offer, where restartIce never re-offers).
+   */
+  private armWatchdog(peer: Peer): void {
+    if (peer.watchdog) return;
+    peer.watchdog = setTimeout(() => {
+      peer.watchdog = null;
+      if (this.peers.get(peer.id) !== peer || peer.pc.connectionState === 'connected') return;
+      this.closePeer(peer.id);
+      this.sync();
+    }, CONNECT_TIMEOUT_MS);
   }
 
   private onTrack(peer: Peer, e: RTCTrackEvent): void {
@@ -778,7 +788,7 @@ class MeshManager {
     const peer = this.peers.get(id);
     if (!peer) return;
     this.peers.delete(id);
-    for (const t of [peer.idleTimer, peer.disconnectTimer]) if (t) clearTimeout(t);
+    for (const t of [peer.idleTimer, peer.disconnectTimer, peer.watchdog]) if (t) clearTimeout(t);
     peer.pc.onnegotiationneeded = null;
     peer.pc.onicecandidate = null;
     peer.pc.ontrack = null;
