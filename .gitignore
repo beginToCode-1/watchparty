@@ -17,3 +17,6 @@ Thumbs.db
 
 # built by `pnpm party` for friends
 watchparty-extension.zip
+
+# pnpm look output
+screenshots/

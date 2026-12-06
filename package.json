@@ -13,9 +13,11 @@
     "lint": "turbo run lint",
     "test": "turbo run test",
     "clean": "turbo run clean",
-    "party": "node scripts/party.mjs"
+    "party": "node scripts/party.mjs",
+    "look": "node scripts/look.mjs"
   },
   "devDependencies": {
+    "playwright": "^1.65.2",
     "turbo": "^2.11.13",
     "typescript": "^5.9.3"
   },
