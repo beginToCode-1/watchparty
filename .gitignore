@@ -20,3 +20,6 @@ watchparty-extension.zip
 
 # pnpm look output
 screenshots/
+
+# accounts database (pnpm dev / pnpm party)
+apps/server/data/

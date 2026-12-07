@@ -22,13 +22,16 @@ It builds everything, starts the app, and prints **`Share this link with your fr
 Keep that window open; Ctrl+C ends the party. The link changes every run. `pnpm party --local` skips the tunnel
 (`http://localhost:4000`, this PC only); `--no-build` skips the build.
 
-**Friends:** open the link in Chrome → enter a nickname → create or join a room → paste a link.
+**Friends:** open the link in Chrome → create an account (or log in) → create or join a room → paste a link.
+
+**You, the admin (once):** `pnpm admin:setup` creates your admin password and a code for your authenticator app;
+then sign in at `/admin/login` on your link. See [Accounts, login and admin](#12-accounts-login-and-admin).
 
 | What you watch | What each friend needs |
 | --- | --- |
 | YouTube, `.mp4`/`.webm`, `.m3u8` streams | Nothing — just the link. If their browser blocks autoplay they get **▶ Click to join playback** once. |
-| Netflix, Prime, Disney+, MovieBox, … | Their own account **and** the extension: `pnpm party` writes `watchparty-extension.zip` to the project folder — send it, they unzip it, open `chrome://extensions`, turn on Developer mode, **Load unpacked** → the unzipped folder. Then "Open with extension" in the room. |
-| Any other page | Nothing — the host shares the tab (Netflix and other DRM sites show black when shared; use the extension for those). |
+| Prime Video, Disney+, MovieBox, … | Their own account **and** the extension: `pnpm party` writes `watchparty-extension.zip` to the project folder — send it, they unzip it, open `chrome://extensions`, turn on Developer mode, **Load unpacked** → the unzipped folder. Then "Open with extension" in the room. |
+| Any other page | Nothing — the host shares the tab (DRM streaming sites show black when shared; use the extension for those). |
 
 Voice/video and screen share connect peer-to-peer without a relay server here, so a friend on a very strict
 network (some corporate/mobile networks) may not get audio/video; playback sync and chat always work.
@@ -36,7 +39,7 @@ network (some corporate/mobile networks) may not get audio/video; playback sync 
 | Mode | Media | How |
 | --- | --- | --- |
 | **A — In-app player** | HLS (`.m3u8`), video files (`.mp4 .webm .ogg .ogv .mov .m4v .mkv`), YouTube, local files | The web app plays it and keeps everyone within ~80 ms |
-| **B — Extension** | Netflix, Prime Video, Disney+, Hulu, Max, Apple TV+, Peacock, Paramount+, Crunchyroll, MovieBox, Hotstar, JioCinema | Everyone uses their own account; the Chrome extension syncs the site's player and adds a chat sidebar |
+| **B — Extension** | Prime Video, Disney+, Hulu, Max, Apple TV+, Peacock, Paramount+, Crunchyroll, MovieBox, Hotstar, JioCinema | Everyone uses their own account; the Chrome extension syncs the site's player and adds a chat sidebar |
 | **C — Screen share** | Any other web page | One person shares a tab over WebRTC; others watch the stream |
 
 ```mermaid
@@ -77,6 +80,7 @@ Design docs: [Architecture](docs/ARCHITECTURE.md) · [Sync protocol](docs/SYNC_P
 9. [Testing a party alone](#9-testing-a-party-alone)
 10. [Troubleshooting](#10-troubleshooting)
 11. [Production notes](#11-production-notes)
+12. [Accounts, login and admin](#12-accounts-login-and-admin)
 
 ---
 
@@ -207,6 +211,11 @@ value stops the server with a message naming the variable.
 | `ROOM_TTL_SECONDS` | `86400` | no | Idle lifetime of a room and all its keys; refreshed on every activity |
 | `LOG_LEVEL` | `info` | no | Fastify/pino level: `fatal` `error` `warn` `info` `debug` `trace` `silent` (JSON logs) |
 | `TRUSTED_PROXIES` | `127.0.0.1/8,::1/128` | behind a proxy | Comma-separated IPs/CIDRs of your reverse proxy. `X-Forwarded-For` is used for the client IP (rate limits, join lockout) **only** when the TCP peer is in this list. Compose sets `127.0.0.1/8,::1/128,172.30.0.0/24` (its `backend` network). Never list a range untrusted clients can connect from |
+| `DB_PATH` | `apps/server/data/watchparty.db` | no | Accounts database (SQLite, built into Node). Back this file up. Docker: `/app/data/watchparty.db` on the `accounts` volume |
+| `PUBLIC_URL` | *(unset)* | for Google | Origin where browsers reach this server, e.g. `https://api.watch.example.com`. Google's redirect URI is `PUBLIC_URL/api/auth/google/callback` |
+| `WEB_URL` | `PUBLIC_URL` | split domains | Origin of the web app, where Google sign-in returns to. Only needed when it differs from `PUBLIC_URL` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *(unset)* | for Google | OAuth client from Google Cloud Console. Unset ⇒ no "Continue with Google" button |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, `ADMIN_TOTP_SECRET` | *(unset)* | for `/admin` | Written by `pnpm admin:setup`. Any unset ⇒ the admin API answers 404 |
 | `WEB_UPSTREAM` | *(unset)* | for one-tunnel hosting | Plain `http://` origin of the Next.js app, e.g. `http://127.0.0.1:3000`. Set ⇒ every request the server does not handle itself (`/socket.io/`, `/healthz`, `/api/*`) is reverse-proxied there, so one tunnel (`cloudflared tunnel --url http://localhost:4000`) serves web app + API + socket from one origin. Run the web app with `next start` (no HMR websocket through the proxy). Upstream down ⇒ `502` |
 
 Example:
@@ -383,7 +392,7 @@ hand off a room); see the shortcut note in [docs/EXTENSION_SPEC.md](docs/EXTENSI
 2. **Invite**: share `http://localhost:3000/room/K7QX2M` or just the code. Up to 12 people per room.
 3. **Load media** by pasting a URL in the room. The app classifies it:
    - `.m3u8` / video file / YouTube → plays in the page (Mode A).
-   - Netflix, Prime, Disney+ … → **Open <site> with WatchParty** (Mode B). Every viewer needs the extension and
+   - Prime Video, Disney+ … → **Open <site> with WatchParty** (Mode B). Every viewer needs the extension and
      their own account; the extension opens the title in a tab, joins the room, and shows the sidebar.
    - Anything else → **Share a tab** (Mode C), or **Try with the extension** if the page has a `<video>`.
    - **Local file**: choose **Local file** and pick the file; every viewer picks their own copy of the same file.
@@ -425,7 +434,7 @@ catch up (or after 8 s).
 | `TOO_MANY_ATTEMPTS` when joining | 10 failed joins from your IP within 10 minutes. Wait, or restart the server (memory store) / `DEL ratelimit:join:<ip>` (Redis) |
 | `ROOM_FULL` | 12 participants already in the room |
 | No "Extension connected" badge / Mode B shows "Install the WatchParty extension" | `NEXT_PUBLIC_EXTENSION_ID` empty or wrong, extension disabled, or `VITE_WEB_URL` doesn't match the page origin (e.g. `127.0.0.1` vs `localhost`). Rebuild + reload after fixing |
-| Extension sidebar doesn't appear on Netflix etc. | Reload the streaming tab after installing/reloading the extension; confirm the site is in the Mode B list and check the extension card in `chrome://extensions` for errors |
+| Extension sidebar doesn't appear on a streaming site | Reload the streaming tab after installing/reloading the extension; confirm the site is in the Mode B list and check the extension card in `chrome://extensions` for errors |
 | Chrome asks to "look for and connect to devices on your local network" on a streaming site | Chrome's Local Network Access check for `localhost` requests from public sites. Allow it for local development; production uses a public HTTPS server |
 | Call connects on LAN but not across networks | No TURN. Set `TURN_SECRET` and run coturn (`docker compose up -d coturn`), with relay ports 49160–49200/udp reachable |
 | `pnpm dev` fails with "Cannot find module '@watchparty/shared-types'" | Packages not built yet: run `pnpm build` once |
@@ -445,3 +454,53 @@ catch up (or after 8 s).
   needed.
 - coturn needs a public IP (`external-ip`), open relay ports, and TLS certs for `turns:` on 5349.
 - Full hardening checklist (CSP, headers, rate limits, SSRF, secrets): [docs/DEVOPS_AND_SECURITY.md](docs/DEVOPS_AND_SECURITY.md).
+- Web app and API must be on the **same site** (one origin, or subdomains of one domain like `watch.example.com` +
+  `api.watch.example.com`): the login cookie is `SameSite=Lax` and browsers don't send it across sites.
+
+## 12. Accounts, login and admin
+
+Everyone needs an account to create or join a room: email + password, or Google. The server refuses any socket
+without a valid login, so this holds even for someone who skips the web pages.
+
+**Your admin login** is separate from normal accounts and lives only in the server's settings, never in the
+database:
+
+```bash
+pnpm admin:setup            # or: pnpm admin:setup yourname
+```
+
+It prints a random password (shown once, save it in a password manager) and a setup key for Google Authenticator /
+Microsoft Authenticator / 1Password ("Enter a setup key"), and writes the three `ADMIN_*` lines to
+`apps/server/.env`. Restart the server, then go to `/admin/login` (not linked anywhere). Run it again to rotate.
+With Docker, copy the printed lines into the root `.env` instead.
+
+The admin page shows live rooms (who is in them, what's playing; kick someone or close a room), all accounts
+(search, suspend/unsuspend, reset a password, shown once), and counts (online now, live rooms, rooms created,
+accounts). Users who forget their password ask you for a reset, then change it on their **Account** page.
+
+**Google sign-in (optional).** Needs a fixed domain, so not with the changing `pnpm party` tunnel link:
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → APIs & Services → OAuth consent screen: app name,
+   your support email, privacy policy URL `https://<your site>/privacy`.
+2. Credentials → Create credentials → OAuth client ID → Web application. Authorized redirect URI:
+   `https://<server origin>/api/auth/google/callback`.
+3. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `PUBLIC_URL` (plus `WEB_URL` if the web app is on another
+   subdomain) and restart.
+
+**Browser extension.** Its socket runs in the streaming site's tab, where the login cookie isn't sent, so "Open with
+extension" hands it a 12-hour token. The toolbar popup fetches one itself when you are logged in on the site.
+
+**What protects it**
+
+| Concern | Measure |
+| --- | --- |
+| Passwords | scrypt (N=2^15) with a per-user salt; login misses cost the same time whether or not the email exists |
+| Sessions | random 256-bit tokens, only their SHA-256 stored; `HttpOnly`, `SameSite=Lax`, `Secure` on https; 30 days; password change or suspension logs out everywhere |
+| Guessing | per-IP and per-account login limits; admin: 5 tries / 15 min per IP and 20 / hour overall |
+| Admin | password + authenticator code (each code works once), separate `SameSite=Strict` cookie scoped to `/api/admin`, 8-hour sessions, page `noindex` |
+| CSRF | every state-changing `/api/*` call must come from the site's own origin (or the extension), on top of SameSite cookies |
+| Account takeover via Google | an email first claimed by password signup loses that password when its real owner signs in with Google |
+| Other | HSTS on https, 16 KB request bodies, per-request CSP, existing SSRF guard, rate limits and sanitizing |
+
+Known limits: accounts are one SQLite file, so run one server instance (no `--scale`); no email sending, so no
+self-service password reset or email verification.

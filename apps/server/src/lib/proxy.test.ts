@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.js';
+import { Accounts } from '../auth/accounts.js';
 import { parseEnv } from '../env.js';
 import { MemoryStore } from '../store/memory.js';
 
@@ -32,7 +33,7 @@ let base = '';
 before(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const env = parseEnv({ LOG_LEVEL: 'silent', WEB_UPSTREAM: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` });
-  app = await buildApp({ env, store, lifecycle: { shuttingDown: false } });
+  app = await buildApp({ env, store, accounts: new Accounts(':memory:'), lifecycle: { shuttingDown: false } });
   await app.listen({ port: 0, host: '127.0.0.1' });
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 });

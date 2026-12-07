@@ -67,7 +67,7 @@ export function CreateRoomForm() {
             maxLength={MEDIA_URL_MAX}
             inputMode="url"
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="YouTube, .m3u8, .mp4, Netflix, any page…"
+            placeholder="YouTube, .m3u8, .mp4, Prime Video, any page…"
             aria-invalid={urlInvalid}
             aria-describedby="create-url-hint"
           />

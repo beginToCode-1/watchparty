@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { SiteFooter, SiteHeader } from '@/components/SiteHeader';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -17,17 +17,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <header className="material sticky top-0 z-40 border-x-0 border-t-0">
-          <div className="mx-auto flex h-14 max-w-[1600px] items-center px-4 sm:px-6">
-            <Link href="/" className="pressable flex items-center gap-2 rounded-lg text-[17px] font-semibold tracking-title">
-              <span aria-hidden className="grid h-7 w-7 place-items-center rounded-lg bg-screen text-sm text-ink-950">
-                ▶
-              </span>
-              WatchParty
-            </Link>
-          </div>
-        </header>
+        <SiteHeader />
         {children}
+        <SiteFooter />
       </body>
     </html>
   );

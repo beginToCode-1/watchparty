@@ -14,7 +14,8 @@
     "test": "turbo run test",
     "clean": "turbo run clean",
     "party": "node scripts/party.mjs",
-    "look": "node scripts/look.mjs"
+    "look": "node scripts/look.mjs",
+    "admin:setup": "pnpm --filter @watchparty/server exec tsx src/admin-setup.ts"
   },
   "devDependencies": {
     "playwright": "^1.65.2",

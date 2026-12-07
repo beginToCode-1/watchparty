@@ -2,7 +2,8 @@ import type { Server as HttpServer } from 'node:http';
 import { createAdapter } from '@socket.io/redis-adapter';
 import type { Redis } from 'ioredis';
 import { Server } from 'socket.io';
-import type { Ack, ErrorCode } from '@watchparty/shared-types';
+import { SESSION_COOKIE, UNAUTHORIZED, type Ack, type ErrorCode } from '@watchparty/shared-types';
+import { parseCookies } from '../auth/crypto.js';
 import { clientIp, createSocketLimiter } from '../lib/rateLimit.js';
 import { AppError } from '../store/types.js';
 import type { Ctx, Deps, IoServer } from './handlers/context.js';
@@ -19,6 +20,7 @@ const DROP_WINDOW_MS = 60_000;
 const DROP_DISCONNECT = 100;
 
 export interface SocketLayer {
+  io: IoServer;
   /** Disconnects this instance's sockets, waits for their room cleanups, stops timers (Fastify closes the HTTP server). */
   close(): Promise<void>;
 }
@@ -37,6 +39,20 @@ export function attachSocket(
   });
   if (adapter) io.adapter(createAdapter(adapter.pub, adapter.sub));
   const d: Deps = { ...deps, io, timers: new Set(), cleanups: new Set() };
+
+  // Every socket belongs to a logged-in account: the site's session cookie (sent on the same-site websocket
+  // handshake; SameSite=Lax keeps other sites' pages from riding it) or an extension token in `auth.token`.
+  io.use((socket, next) => {
+    const auth: unknown = socket.handshake.auth;
+    const token =
+      typeof auth === 'object' && auth !== null && 'token' in auth && typeof auth.token === 'string'
+        ? auth.token
+        : parseCookies(socket.handshake.headers.cookie)[SESSION_COOKIE];
+    const user = d.accounts.userForToken(token, ['web', 'ext']);
+    if (!user) return next(new Error(UNAUTHORIZED));
+    socket.data.accountId = user.id;
+    next();
+  });
 
   io.on('connection', (socket) => {
     socket.data.ip = clientIp(socket.handshake.address, socket.handshake.headers['x-forwarded-for'], d.env.TRUSTED_PROXIES);
@@ -101,6 +117,7 @@ export function attachSocket(
   sweep.unref();
 
   return {
+    io,
     async close() {
       clearInterval(sweep);
       io.local.disconnectSockets(true); // fires 'disconnect' synchronously => cleanups are registered

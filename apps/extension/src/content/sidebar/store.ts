@@ -9,8 +9,7 @@ export type VideoPhase = 'searching' | 'syncing' | 'missing';
 export type Notice =
   | { kind: 'navigated'; partyUrl: string; canLoad: boolean }
   | { kind: 'switched'; url: string }
-  | { kind: 'iframe'; src: string }
-  | { kind: 'manualSeek'; position: number };
+  | { kind: 'iframe'; src: string };
 
 export interface RoomView {
   phase: Phase;

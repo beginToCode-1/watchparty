@@ -17,6 +17,7 @@ import { PlayerHost } from '@/components/PlayerHost';
 import { QueuePanel } from '@/components/QueuePanel';
 import { ReactionBar } from '@/components/ReactionBar';
 import { ReactionOverlay } from '@/components/ReactionOverlay';
+import { RequireAccount } from '@/components/RequireAccount';
 import { RoomHeader } from '@/components/RoomHeader';
 import { disconnect, errorText, joinRoom, leaveRoom, toError } from '@/lib/socket';
 import { readNickname, rememberRoom, rememberedRoom } from '@/lib/util';
@@ -42,7 +43,11 @@ export default function RoomPage() {
       </main>
     );
   }
-  return <Room code={parsed.data} />;
+  return (
+    <RequireAccount>
+      <Room code={parsed.data} />
+    </RequireAccount>
+  );
 }
 
 function Room({ code }: { code: string }) {

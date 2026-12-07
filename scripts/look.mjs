@@ -21,9 +21,26 @@ async function open(name) {
   return page;
 }
 
+/** Every room needs an account: sign up a throwaway one (the dev DB keeps them; harmless). */
+async function signUp(page, name) {
+  await page.goto(`${BASE}/login?mode=signup`);
+  await page.fill('#name', name);
+  await page.fill('#email', `${name.toLowerCase()}-${Date.now()}@look.test`);
+  await page.fill('#password', 'look-password-123');
+  await page.locator('form:has(#email) button[type="submit"]').click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
+}
+
 const host = await open('host');
 try {
+  for (const [path, file] of [['/', 'home-logged-out'], ['/login', 'login'], ['/about', 'about'], ['/admin/login', 'admin-login']]) {
+    await host.goto(`${BASE}${path}`);
+    await host.waitForTimeout(800);
+    await host.screenshot({ path: `${OUT}/${file}.png`, fullPage: true });
+  }
+  await signUp(host, 'Host');
   await host.goto(BASE);
+  await host.waitForSelector('#create-nick');
   await host.fill('#create-nick', 'Host');
   if (MEDIA) await host.fill('#create-url', MEDIA);
   await host.locator('form:has(#create-nick) button[type="submit"]').click();
@@ -32,6 +49,7 @@ try {
   console.log(`room: ${roomUrl}`);
 
   const guest = await open('guest');
+  await signUp(guest, 'Guest');
   await guest.goto(roomUrl);
   await guest.fill('#gate-nick', 'Guest');
   await guest.locator('form:has(#gate-nick) button[type="submit"]').click();

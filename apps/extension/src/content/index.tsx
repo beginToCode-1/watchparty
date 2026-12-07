@@ -4,6 +4,7 @@ import { io, type Socket } from 'socket.io-client';
 import {
   CHAT_HISTORY_MAX,
   ROOM_CODE_ALPHABET,
+  UNAUTHORIZED,
   serverUrlSchema,
   type ClientToServerEvents,
   type ErrorCode,
@@ -12,8 +13,7 @@ import {
   type RoomStateEvent,
   type ServerToClientEvents,
 } from '@watchparty/shared-types';
-import { ClockSync, SyncController, classifyMediaUrl, type SyncTransport } from '@watchparty/sync-engine';
-import type { HTMLVideoAdapter } from '@watchparty/sync-engine';
+import { ClockSync, HTMLVideoAdapter, SyncController, classifyMediaUrl, type SyncTransport } from '@watchparty/sync-engine';
 import {
   COLLAPSED_KEY,
   NICKNAME_KEY,
@@ -29,6 +29,7 @@ import {
   sameSite,
   sendToBackground,
   sessionSchema,
+  tokenReplySchema,
   stripHash,
   wpHash,
   type InternalMessage,
@@ -36,7 +37,7 @@ import {
 import { Sidebar, type SidebarActions } from './sidebar/Sidebar';
 import sidebarCss from './sidebar/sidebar.css?inline';
 import { initialView, useRoom } from './sidebar/store';
-import { createAdapter, isSiteAdShowing, largeCrossOriginIframe, watchPrimaryVideo, type VideoWatcher } from './video-finder';
+import { isSiteAdShowing, largeCrossOriginIframe, watchPrimaryVideo, type VideoWatcher } from './video-finder';
 
 type WpSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -167,6 +168,10 @@ function connect(roomCode: string, nickname: string, serverUrl: string) {
     reconnectionDelay: 500,
     reconnectionDelayMax: 5000,
     timeout: 10_000,
+    // Asked again on every (re)connect, so an expired token is replaced.
+    auth: (cb) => {
+      void sendToBackground({ type: 'WP_TOKEN', serverUrl }, tokenReplySchema).then((r) => cb({ token: r.ok ? r.data.token : '' }));
+    },
   });
   let joined = false;
   const transport = modeBTransport(socket, () => joined);
@@ -203,11 +208,7 @@ function connect(roomCode: string, nickname: string, serverUrl: string) {
     },
     onAutoplayBlocked: () => set({ autoplayBlocked: true }),
     onIntentRejected: (e) => toast(ERROR_TEXT[e.code] ?? e.message),
-    onStatus: (status) => {
-      const n = useRoom.getState().notice;
-      if (n?.kind === 'manualSeek' && status.drift !== null && Math.abs(status.drift) < 0.5) set({ notice: null });
-      set({ sync: status });
-    },
+    onStatus: (status) => set({ sync: status }),
   });
 
   const canControl = (): boolean => {
@@ -243,7 +244,7 @@ function connect(roomCode: string, nickname: string, serverUrl: string) {
     if (attached) controller.detach();
     attached = false;
     adapter?.destroy();
-    adapter = video ? createAdapter(video, provider, (position) => set({ notice: { kind: 'manualSeek', position } })) : null;
+    adapter = video ? new HTMLVideoAdapter(video) : null;
     if (!video) searchingSince = Date.now();
     set({ video: video ? 'syncing' : 'searching', autoplayBlocked: false });
     reconcile();
@@ -322,13 +323,20 @@ function connect(roomCode: string, nickname: string, serverUrl: string) {
     set({ phase: 'connecting' });
     join(); // every (re)connect is a fresh join; the server issues a new userId (contract D7)
   });
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
     joined = false;
     reconcile();
-    if (!closed && useRoom.getState().phase !== 'error') set({ phase: 'reconnecting' });
+    if (closed || useRoom.getState().phase === 'error') return;
+    // Removed by the site admin (the preceding 'error' event's text is in the toast): socket.io won't reconnect.
+    if (reason === 'io server disconnect') set({ phase: 'error', error: useRoom.getState().toast ?? 'The server ended this session.' });
+    else set({ phase: 'reconnecting' });
   });
-  socket.on('connect_error', () => {
-    if (!closed && useRoom.getState().phase !== 'error') set({ phase: 'reconnecting' });
+  socket.on('connect_error', (err) => {
+    if (closed || useRoom.getState().phase === 'error') return;
+    if (err.message === UNAUTHORIZED) {
+      socket.disconnect();
+      set({ phase: 'error', error: 'Log in on the WatchParty website first, then join again.' });
+    } else set({ phase: 'reconnecting' });
   });
   socket.on('room:state', () => reconcile());
   socket.on('room:participants', (p) => set({ participants: p.participants, hostId: p.hostId }));
@@ -490,7 +498,6 @@ function onBackgroundMessage(
 
 async function boot(): Promise<void> {
   chrome.runtime.onMessage.addListener(onBackgroundMessage);
-  if (pageProvider() === 'netflix') void sendToBackground({ type: 'WP_MAIN_BRIDGE' }, emptySchema);
   const [collapsedRaw, nicknameRaw, serverUrl] = await Promise.all([
     readLocal(COLLAPSED_KEY),
     readLocal(NICKNAME_KEY),

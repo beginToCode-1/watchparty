@@ -161,7 +161,8 @@ test('classifyMediaUrl', () => {
     ['file:///C:/Movies/a.mkv', undefined, { kind: 'local', mode: 'A' }],
     ['local:My Movie (2019).mkv', undefined, { kind: 'local', url: 'local:My Movie (2019).mkv' }],
     ['local:../etc/passwd', undefined, null],
-    ['https://www.netflix.com/watch/80100172', undefined, { kind: 'drm', mode: 'B', provider: 'netflix' }],
+    ['https://www.primevideo.com/detail/0ABC', undefined, { kind: 'drm', mode: 'B', provider: 'primevideo' }],
+    ['https://www.netflix.com/watch/80100172', undefined, { kind: 'unknown' }], // Netflix support removed
     ['https://www.amazon.co.uk/gp/video/detail/B0ABC', undefined, { kind: 'drm', provider: 'amazon' }],
     ['https://www.amazon.de/gp/video/detail/x', undefined, { kind: 'drm', provider: 'amazon' }],
     ['https://www.amazon.com/dp/B0ABC', undefined, { kind: 'unknown', mode: 'C' }],
