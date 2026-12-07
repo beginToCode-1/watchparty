@@ -1,5 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import {
+  UNAUTHORIZED,
   type AckCallback,
   type ClientToServerEvents,
   type ErrorCode,
@@ -8,6 +9,7 @@ import {
 } from '@watchparty/shared-types';
 import { ClockSync, SyncController, expectedPosition, type MediaAdapter, type SyncTransport } from '@watchparty/sync-engine';
 import { useRoom } from '@/store/room';
+import { signedOut } from './auth';
 import { rememberRoom, serverUrl } from './util';
 
 export type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -34,12 +36,14 @@ export const ERROR_TEXT: Record<ErrorCode, string> = {
   FORBIDDEN: 'Only the host can do that right now.',
   TOO_MANY_ATTEMPTS: 'Too many failed attempts. Try again in a few minutes.',
   ROOM_FULL: 'This room is full (12 people max).',
+  UNAUTHORIZED: 'Please log in again.',
   INTERNAL: 'Something went wrong on the server.',
 };
 
-/** User-facing text for a room error; INTERNAL / INVALID_PAYLOAD / FORBIDDEN carry the server's own (more specific) message. */
+/** User-facing text for a room error; INTERNAL / INVALID_PAYLOAD / FORBIDDEN / UNAUTHORIZED carry the server's own (more specific) message. */
 export function errorText(e: { code: ErrorCode; message: string }): string {
-  return e.code === 'INTERNAL' || e.code === 'INVALID_PAYLOAD' || e.code === 'FORBIDDEN' ? e.message || ERROR_TEXT[e.code] : ERROR_TEXT[e.code];
+  const own = e.code === 'INTERNAL' || e.code === 'INVALID_PAYLOAD' || e.code === 'FORBIDDEN' || e.code === 'UNAUTHORIZED';
+  return own ? e.message || ERROR_TEXT[e.code] : ERROR_TEXT[e.code];
 }
 
 let socket: AppSocket | null = null;
@@ -68,11 +72,25 @@ function bindEvents(s: AppSocket, c: ClockSync): void {
   s.io.on('open', () => {
     s.sendBuffer = [];
   });
-  s.on('disconnect', () => {
+  s.on('disconnect', (reason) => {
     c.stop();
     set({ connection: s.active ? 'reconnecting' : 'idle' });
+    // The server dropped us on purpose (admin kick/close/ban; its 'error' event carried the reason): leave the room
+    // so the page shows that reason instead of a dead room.
+    if (reason === 'io server disconnect' && store().session) {
+      store().leaveSession();
+      rememberRoom(null);
+    }
   });
-  s.on('connect_error', () => set({ connection: s.active ? 'reconnecting' : 'error' }));
+  s.on('connect_error', (err) => {
+    // Logged out, session expired or account suspended: stop retrying; the page guard sends the user to /login.
+    if (err.message === UNAUTHORIZED) {
+      s.disconnect();
+      store().leaveSession();
+      signedOut();
+    }
+    set({ connection: s.active ? 'reconnecting' : 'error' });
+  });
   // Outside a session only a join in flight can own a room:state (a late one from a left room must not leak in).
   s.on('room:state', (p) => {
     if (store().session || joinInFlight) store().setState(p.state);
@@ -111,15 +129,26 @@ function ensureConnected(): Promise<AppSocket> {
   if (s.connected) return Promise.resolve(s);
   useRoom.setState({ connection: 'connecting' });
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const done = () => {
+      clearTimeout(timer);
       s.off('connect', onConnect);
+      s.off('connect_error', onError);
+    };
+    const timer = setTimeout(() => {
+      done();
       reject(new RoomError('INTERNAL', 'Could not reach the server. Is it running?'));
     }, CONNECT_TIMEOUT_MS);
     const onConnect = () => {
-      clearTimeout(timer);
+      done();
       resolve(s);
     };
+    const onError = (err: Error) => {
+      if (err.message !== UNAUTHORIZED) return; // transient: socket.io keeps retrying until the timeout
+      done();
+      reject(new RoomError('UNAUTHORIZED', 'Please log in again.'));
+    };
     s.once('connect', onConnect);
+    s.on('connect_error', onError);
     s.connect();
   });
 }

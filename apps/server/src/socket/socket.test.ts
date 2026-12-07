@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { io as connect, type Socket } from 'socket.io-client';
 import type { Ack, C2SEventName, ClientToServerEvents, ServerToClientEvents } from '@watchparty/shared-types';
 import { buildApp } from '../app.js';
+import { Accounts } from '../auth/accounts.js';
 import { parseEnv } from '../env.js';
 import { MemoryStore } from '../store/memory.js';
 import type { AckData } from './handlers/context.js';
@@ -15,13 +16,21 @@ type S2C = keyof ServerToClientEvents;
 
 const env = parseEnv({ LOG_LEVEL: 'silent', TURN_SECRET: 'test-secret' });
 const store = new MemoryStore(60);
-const app = await buildApp({ env, store, lifecycle: { shuttingDown: false } });
+const accounts = new Accounts(':memory:');
+const app = await buildApp({ env, store, accounts, lifecycle: { shuttingDown: false } });
+let n = 0;
+/** A fresh account's socket token, as the extension would send it. */
+function login(): string {
+  const user = accounts.createUser({ email: `u${++n}@test.io`, name: `U${n}`, passwordHash: null, googleSub: null });
+  if (!user) throw new Error('user insert failed');
+  return accounts.createSession(user.id, 'ext', 60_000).token;
+}
 let layer: SocketLayer;
 let url = '';
 const clients: Client[] = [];
 
 before(async () => {
-  layer = attachSocket(app.server, { store, env, log: app.log });
+  layer = attachSocket(app.server, { store, env, accounts, log: app.log });
   await app.listen({ port: 0, host: '127.0.0.1' });
   url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 });
@@ -33,8 +42,8 @@ after(async () => {
   await store.close();
 });
 
-async function client(): Promise<Client> {
-  const c: Client = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false });
+async function client(token: string = login()): Promise<Client> {
+  const c: Client = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false, auth: { token } });
   clients.push(c);
   await new Promise<void>((resolve, reject) => {
     c.once('connect', resolve);
@@ -72,6 +81,24 @@ function next<E extends S2C>(c: Client, event: E, match: (p: Parameters<ServerTo
 }
 
 // Runs first: the big test below ends by locking out 127.0.0.1 for joins.
+test('sockets need a logged-in account; kicked accounts cannot rejoin', async () => {
+  await assert.rejects(client('not-a-real-token'), /UNAUTHORIZED/);
+  const hostToken = login();
+  const h = await client(hostToken);
+  const { roomCode } = data(await ask(h, 'room:create', { nickname: 'Host' }));
+  const guestToken = login();
+  const g = await client(guestToken);
+  assert.equal(code(await ask(g, 'room:join', { roomCode, nickname: 'Guest' })), 'ok');
+  const guest = accounts.userForToken(guestToken, ['ext']);
+  assert.ok(guest);
+  accounts.kick(roomCode, guest.id, 60_000);
+  const g2 = await client(guestToken);
+  assert.equal(code(await ask(g2, 'room:join', { roomCode, nickname: 'Guest' })), 'FORBIDDEN');
+  accounts.setBanned(guest.id, true); // also revokes its sessions
+  await assert.rejects(client(guestToken), /UNAUTHORIZED/);
+  for (const c of [h, g, g2]) c.disconnect();
+});
+
 test('a socket that disconnects while room:join is in flight leaves no ghost participant', async () => {
   const h = await client();
   const room = data(await ask(h, 'room:create', { nickname: 'Host' }));
@@ -219,3 +246,4 @@ test('room lifecycle, playback, buffering, chat, queue, rtc, http, limits', asyn
   for (let i = 0; i < 10; i++) assert.equal(code(await ask(g, 'room:join', { roomCode: 'ZZZZZZ', nickname: 'g' })), 'ROOM_NOT_FOUND');
   assert.equal(code(await ask(g, 'room:join', { roomCode: created.roomCode, nickname: 'g' })), 'TOO_MANY_ATTEMPTS');
 });
+

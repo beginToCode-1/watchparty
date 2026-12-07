@@ -6,7 +6,9 @@
 // video, which is the lifetime the room seat should have. So this file holds no in-memory truth: everything it
 // remembers is in chrome.storage.session, and every listener is registered synchronously at top level.
 import {
+  EXT_TOKEN_TTL_MS,
   PROVIDER_MATCHES,
+  extTokenSchema,
   externalMessageSchema,
   type BridgeReply,
   type WpHandoffMessage,
@@ -19,6 +21,7 @@ import {
   ALL_SITES,
   DYNAMIC_SCRIPT_ID,
   SESSION_KEY,
+  TOKEN_KEY,
   emptySchema,
   fail,
   internalMessageSchema,
@@ -26,6 +29,7 @@ import {
   sameSite,
   sendToTab,
   sessionSchema,
+  storedTokenSchema,
   stripHash,
   wpHash,
   type InternalMessage,
@@ -37,7 +41,6 @@ const WEB_ORIGINS = new Set([new URL(import.meta.env.VITE_WEB_URL).origin, new U
 // shortcut: any trycloudflare site may ask the extension to open a provider tab and join a room (the host's quick
 // tunnel origin changes every run); replace with a user-confirmed origin allowlist if that matters.
 const TUNNEL_SUFFIX = '.trycloudflare.com';
-const NETFLIX_HOST = /(?:^|\.)netflix\.com$/;
 
 // ---------- session storage ----------
 
@@ -103,6 +106,32 @@ async function clearSession(notifyTab: boolean, exceptTabId?: number): Promise<v
   }
 }
 
+// ---------- login token for the socket ----------
+
+const TOKEN_MARGIN_MS = 60_000;
+
+/**
+ * The room socket runs in the streaming site's tab, so the site's login cookie never reaches our server; it sends
+ * a token instead. Handed over by the web app (WP_HANDOFF), else fetched here: this worker's request to the server
+ * carries the login cookie when the extension has host access to that server.
+ */
+async function socketToken(serverUrl: string): Promise<BridgeReply<{ token: string }>> {
+  const stored = storedTokenSchema.safeParse((await chrome.storage.session.get(TOKEN_KEY))[TOKEN_KEY]);
+  if (stored.success && stored.data.serverUrl === serverUrl && stored.data.expiresAt > Date.now() + TOKEN_MARGIN_MS) {
+    return ok({ token: stored.data.token });
+  }
+  const loginFirst = fail<{ token: string }>('FORBIDDEN', 'Log in on the WatchParty website first, then join again.');
+  try {
+    const res = await fetch(`${serverUrl}/api/auth/token`, { method: 'POST', credentials: 'include' });
+    if (!res.ok) return loginFirst;
+    const t = extTokenSchema.parse(await res.json());
+    await chrome.storage.session.set({ [TOKEN_KEY]: { serverUrl, token: t.token, expiresAt: t.expiresAt } });
+    return ok({ token: t.token });
+  } catch {
+    return loginFirst;
+  }
+}
+
 // ---------- external: web app -> background ----------
 
 async function focusTab(tab: chrome.tabs.Tab): Promise<chrome.tabs.Tab | undefined> {
@@ -134,6 +163,10 @@ async function handoff(m: WpHandoffMessage): Promise<BridgeReply<WpHandoffReply>
   if (tab?.id === undefined) return fail('TAB_ERROR', 'Could not open the tab');
   const tabId = tab.id;
 
+  if (m.token) {
+    const expiresAt = Date.now() + EXT_TOKEN_TTL_MS;
+    await chrome.storage.session.set({ [TOKEN_KEY]: { serverUrl: m.serverUrl, token: m.token, expiresAt } });
+  }
   await replaceSession(m, tabId);
   // Tell the tab to join now. A new tab whose script booted before the session was stored needs this too; one that
   // boots later finds the session itself (startSession dedupes), and a tab without a script fails harmlessly.
@@ -163,31 +196,6 @@ async function handleExternal(raw: unknown, sender: chrome.runtime.MessageSender
 
 // ---------- internal: content script / popup -> background ----------
 
-function netflixSeekBridge(): void {
-  // Runs in the page's MAIN world (serialized by executeScript): self-contained, no closures.
-  interface NetflixPlayer {
-    seek(ms: number): void;
-  }
-  interface NetflixVideoPlayer {
-    getAllPlayerSessionIds?: () => string[];
-    getVideoPlayerBySessionId?: (id: string) => NetflixPlayer | undefined;
-  }
-  interface NetflixWindow {
-    __wpBridge?: boolean;
-    netflix?: { appContext?: { state?: { playerApp?: { getAPI?: () => { videoPlayer?: NetflixVideoPlayer } } } } };
-  }
-  const w = window as unknown as NetflixWindow;
-  if (w.__wpBridge) return;
-  w.__wpBridge = true;
-  document.addEventListener('wp:seek', (e: Event) => {
-    const ms = Number((e as CustomEvent<unknown>).detail);
-    if (!Number.isFinite(ms) || ms < 0) return;
-    const vp = w.netflix?.appContext?.state?.playerApp?.getAPI?.().videoPlayer;
-    const id = vp?.getAllPlayerSessionIds?.()[0];
-    if (vp && id !== undefined) vp.getVideoPlayerBySessionId?.(id)?.seek(ms);
-  });
-}
-
 async function handleInternal(msg: InternalMessage, sender: chrome.runtime.MessageSender): Promise<BridgeReply<unknown>> {
   const fromTab = sender.tab?.id;
   switch (msg.type) {
@@ -209,17 +217,8 @@ async function handleInternal(msg: InternalMessage, sender: chrome.runtime.Messa
       if (fromTab === undefined || s?.tabId === fromTab) await clearSession(true, fromTab);
       return ok({});
     }
-    case 'WP_MAIN_BRIDGE': {
-      let host = '';
-      try {
-        host = new URL(sender.tab?.url ?? '').hostname;
-      } catch {
-        host = '';
-      }
-      if (fromTab === undefined || !NETFLIX_HOST.test(host)) return fail('FORBIDDEN', 'Netflix tabs only');
-      await chrome.scripting.executeScript({ target: { tabId: fromTab }, world: 'MAIN', func: netflixSeekBridge });
-      return ok({});
-    }
+    case 'WP_TOKEN':
+      return socketToken(msg.serverUrl);
     case 'WP_SIDEBAR_TOGGLE':
       return fail('INVALID_PAYLOAD', 'WP_SIDEBAR_TOGGLE is sent to tabs, not the background');
   }

@@ -5,6 +5,7 @@ import {
   type WpHandoffMessage,
   type WpPingReply,
 } from '@watchparty/shared-types';
+import { extensionToken } from './auth';
 import { serverUrl } from './util';
 
 // Web -> extension bridge (docs/EXTENSION_SPEC.md §7.2). `chrome.runtime` only exists on our origin when an
@@ -54,8 +55,10 @@ export async function pingExtension(): Promise<WpPingReply | null> {
 }
 
 /** Hands the room to the extension, which opens/focuses the provider tab. Throws a readable error. */
-export async function handoffToExtension(msg: Omit<WpHandoffMessage, 'type' | 'serverUrl'>): Promise<number> {
-  const handoff: WpHandoffMessage = { type: 'WP_HANDOFF', ...msg, serverUrl: serverUrl() };
+export async function handoffToExtension(msg: Omit<WpHandoffMessage, 'type' | 'serverUrl' | 'token'>): Promise<number> {
+  // The extension's socket runs in the streaming site's tab, where our login cookie isn't sent: hand it a token.
+  const { token } = await extensionToken();
+  const handoff: WpHandoffMessage = { type: 'WP_HANDOFF', ...msg, serverUrl: serverUrl(), token };
   const reply = parseBridgeReply(await sendToExtension(handoff, HANDOFF_TIMEOUT_MS), wpHandoffReplySchema);
   if (!reply) throw new Error('The extension did not answer. Is it installed and enabled?');
   if (!reply.ok) throw new Error(reply.error.message);

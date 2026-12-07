@@ -10,6 +10,7 @@ import type {
   ServerToClientEvents,
   SocketData,
 } from '@watchparty/shared-types';
+import type { Accounts } from '../../auth/accounts.js';
 import type { Env } from '../../env.js';
 import type { BucketName } from '../../lib/rateLimit.js';
 import { AppError, type ParticipantRecord, type RoomMeta, type RoomStore } from '../../store/types.js';
@@ -24,6 +25,7 @@ export type AckData<E extends C2SEventName> =
 export interface Deps {
   io: IoServer;
   store: RoomStore;
+  accounts: Accounts;
   env: Env;
   log: FastifyBaseLogger;
   /** Wait-for-buffer timers on this instance, cleared on shutdown. */

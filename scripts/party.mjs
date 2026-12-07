@@ -76,7 +76,7 @@ if (!args.has('--no-build')) {
   if (b.status !== 0) die('Build failed — see the errors above.');
 }
 
-// Friends who sync Netflix/MovieBox etc. need the extension: hand them this zip (unzip → chrome://extensions → Load unpacked).
+// Friends who sync Prime Video/MovieBox etc. need the extension: hand them this zip (unzip → chrome://extensions → Load unpacked).
 // Windows' own bsdtar writes real zips with -a; Git Bash's GNU tar would write a tar named .zip.
 // Entries are named, not '.': a './' prefix makes Windows Explorer show the zip as empty.
 const zip =

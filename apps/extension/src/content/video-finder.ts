@@ -1,5 +1,4 @@
-// Universal <video> discovery + per-site seek strategy (docs/EXTENSION_SPEC.md §5).
-import { HTMLVideoAdapter } from '@watchparty/sync-engine';
+// Universal <video> discovery (docs/EXTENSION_SPEC.md §5).
 
 const MIN_W = 200;
 const MIN_H = 100;
@@ -215,54 +214,6 @@ export function largeCrossOriginIframe(): HTMLIFrameElement | null {
     if (f.contentDocument === null && f.src.startsWith('http') && visibleFraction(f) >= 0.5) return f;
   }
   return null;
-}
-
-// ---------- per-site seek strategy (§5.6) ----------
-
-const SEEK_VERIFY_MS = 1500;
-const SEEK_TOLERANCE_S = 1;
-
-/**
- * Netflix: writing `currentTime` triggers player error M7375, so seeks go to the MAIN-world bridge (injected by the
- * background) as a `wp:seek` CustomEvent carrying milliseconds. Best effort: the bridge uses an undocumented API,
- * so we verify the element actually moved and report failure (sidebar shows "Seek manually to …").
- */
-class MainWorldSeekAdapter extends HTMLVideoAdapter {
-  private verify: ReturnType<typeof setTimeout> | null = null;
-
-  constructor(
-    private readonly video: HTMLVideoElement,
-    private readonly onSeekFailed: (seconds: number) => void,
-  ) {
-    super(video);
-  }
-
-  override seek(seconds: number): void {
-    const d = this.getDuration();
-    const t = Math.max(0, d === null ? seconds : Math.min(seconds, d));
-    document.dispatchEvent(new CustomEvent('wp:seek', { detail: Math.round(t * 1000) }));
-    if (this.verify !== null) clearTimeout(this.verify);
-    this.verify = setTimeout(() => {
-      this.verify = null;
-      const v = this.video;
-      const expected = t + (v.paused ? 0 : (SEEK_VERIFY_MS / 1000) * v.playbackRate);
-      if (!v.seeking && Math.abs(v.currentTime - expected) > SEEK_TOLERANCE_S) this.onSeekFailed(t);
-    }, SEEK_VERIFY_MS);
-  }
-
-  override destroy(): void {
-    if (this.verify !== null) clearTimeout(this.verify);
-    this.verify = null;
-    super.destroy();
-  }
-}
-
-export function createAdapter(
-  video: HTMLVideoElement,
-  provider: string | null,
-  onSeekFailed: (seconds: number) => void,
-): HTMLVideoAdapter {
-  return provider === 'netflix' ? new MainWorldSeekAdapter(video, onSeekFailed) : new HTMLVideoAdapter(video);
 }
 
 /** YouTube plays ads in the main <video>; while this is true the content script reports buffering (§5.6). */

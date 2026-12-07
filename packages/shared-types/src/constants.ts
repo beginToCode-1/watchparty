@@ -73,7 +73,30 @@ export const RATE_LIMITS = {
   rtc: { capacity: 200, windowMs: 10_000 },
   metadata: { capacity: 30, windowMs: 60_000 },
   turn: { capacity: 10, windowMs: 60_000 },
+  // Auth routes, per IP. adminLoginGlobal is one shared bucket: caps a distributed guess at the admin password.
+  login: { capacity: 10, windowMs: 15 * 60_000 },
+  signup: { capacity: 5, windowMs: 60 * 60_000 },
+  token: { capacity: 30, windowMs: 60_000 },
+  admin: { capacity: 120, windowMs: 60_000 },
+  adminLogin: { capacity: 5, windowMs: 15 * 60_000 },
+  adminLoginGlobal: { capacity: 20, windowMs: 60 * 60_000 },
 } as const;
+
+// Accounts
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 128;
+export const EMAIL_MAX = 254;
+export const SESSION_TTL_MS = 30 * 86_400_000;
+/** Extension socket tokens: the extension can't send the site cookie from a streaming-site tab. */
+export const EXT_TOKEN_TTL_MS = 12 * 3_600_000;
+export const ADMIN_SESSION_TTL_MS = 8 * 3_600_000;
+export const SESSION_COOKIE = 'wp_session';
+export const ADMIN_COOKIE = 'wp_admin';
+/** Socket connect_error message for a missing/expired/banned session. */
+export const UNAUTHORIZED = 'UNAUTHORIZED';
+/** A `next=` redirect target: a same-site path only (no `//host`, no backslash tricks). */
+export const safeNextPath = (raw: string | null | undefined): string =>
+  raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\') ? raw : '/';
 export const JOIN_FAIL_MAX = 10;
 export const JOIN_FAIL_WINDOW_S = 600;
 /** room:create per IP per window (Redis `ratelimit:create:{ip}`), shares JOIN_FAIL_WINDOW_S. */
@@ -88,16 +111,16 @@ export const ERROR_CODES = [
   'FORBIDDEN',
   'TOO_MANY_ATTEMPTS',
   'ROOM_FULL',
+  'UNAUTHORIZED',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 // Mode B providers (docs/WEBRTC_AND_MEDIA.md §1.4, docs/EXTENSION_SPEC.md §3.2).
 // `host` is tested against the lowercased hostname; plain domains match themselves and subdomains only
-// (`(?:^|\.)`), so `notnetflix.com` and `netflix.com.evil.io` do not match. `matches` feeds the extension manifest.
+// (`(?:^|\.)`), so `notprimevideo.com` and `primevideo.com.evil.io` do not match. `matches` feeds the extension manifest.
 const AMAZON_TLDS = ['com', 'co.uk', 'de', 'co.jp', 'in', 'ca', 'fr', 'it', 'es', 'com.au', 'com.br', 'com.mx'];
 export const DRM_PROVIDERS = [
-  { key: 'netflix', host: /(?:^|\.)netflix\.com$/, matches: ['https://*.netflix.com/*'] },
   { key: 'primevideo', host: /(?:^|\.)primevideo\.com$/, matches: ['https://*.primevideo.com/*'] },
   {
     key: 'amazon',

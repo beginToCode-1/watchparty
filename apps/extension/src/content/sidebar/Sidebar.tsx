@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactionEmoji } from '@watchparty/shared-types';
-import { classifyMediaUrl, formatTimecode } from '@watchparty/sync-engine';
+import { classifyMediaUrl } from '@watchparty/sync-engine';
 import { bareHost, webUrlFor, wpHash } from '../../bridge';
 import { Chat } from './Chat';
 import { Check, ChevronLeft, ChevronRight, Copy } from './icons';
@@ -67,10 +67,6 @@ function NoticeCard({ notice, actions, roomCode }: { notice: Notice; actions: Si
         },
         { label: 'Dismiss', onClick: actions.dismissNotice },
       ];
-      break;
-    case 'manualSeek':
-      body = `This site blocked the seek. Seek manually to ${formatTimecode(notice.position)}.`;
-      buttons = [{ label: 'Dismiss', onClick: actions.dismissNotice }];
       break;
   }
   return (

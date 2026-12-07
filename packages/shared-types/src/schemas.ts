@@ -2,10 +2,13 @@ import { z } from 'zod';
 import {
   CHAT_TEXT_MAX,
   DRM_PROVIDER_KEYS,
+  EMAIL_MAX,
   ERROR_CODES,
   MAX_POSITION_S,
   MEDIA_URL_MAX,
   NICKNAME_MAX,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
   PLAYBACK_RATE_MAX,
   PLAYBACK_RATE_MIN,
   QUEUE_TITLE_MAX,
@@ -186,6 +189,8 @@ export const wpHandoffSchema = z.object({
   nickname: nicknameSchema,
   mediaUrl: httpMediaUrlSchema,
   serverUrl: serverUrlSchema,
+  /** Socket token for the extension (POST /api/auth/token); the site cookie doesn't reach a streaming-site tab. */
+  token: z.string().min(20).max(128).optional(),
 });
 export const externalMessageSchema = z.discriminatedUnion('type', [wpPingSchema, wpHandoffSchema]);
 export const wpPingReplySchema = z.object({ version: z.string(), hasSession: z.boolean() });
@@ -203,6 +208,51 @@ export function parseBridgeReply<T>(raw: unknown, data: z.ZodType<T, z.ZodTypeDe
     .safeParse(raw);
   return r.success ? (r.data as BridgeReply<T>) : null;
 }
+
+// ---------- accounts (HTTP /api/auth/*, /api/admin/*) ----------
+export const emailSchema = z.string().trim().toLowerCase().max(EMAIL_MAX).email();
+export const passwordSchema = z.string().min(PASSWORD_MIN).max(PASSWORD_MAX);
+export const signupSchema = z.object({ email: emailSchema, password: passwordSchema, name: nicknameSchema });
+export const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(PASSWORD_MAX) });
+export const changePasswordSchema = z.object({ current: z.string().max(PASSWORD_MAX), next: passwordSchema });
+export const adminLoginSchema = z.object({
+  username: z.string().min(1).max(64),
+  password: z.string().min(1).max(PASSWORD_MAX),
+  code: z.string().regex(/^\d{6}$/),
+});
+export const adminKickSchema = z.object({ userId: userIdSchema });
+export const adminBanSchema = z.object({ banned: z.boolean() });
+
+export const accountSchema = z.object({
+  id: z.string().uuid(),
+  email: z.string(),
+  name: z.string(),
+  google: z.boolean(),
+  hasPassword: z.boolean(),
+});
+export const authConfigSchema = z.object({ google: z.boolean() });
+export const extTokenSchema = z.object({ token: z.string(), expiresAt: z.number() });
+export const tempPasswordSchema = z.object({ password: z.string() });
+export const adminStatsSchema = z.object({
+  users: z.number().int(),
+  banned: z.number().int(),
+  roomsCreated: z.number().int(),
+  liveRooms: z.number().int(),
+  onlineNow: z.number().int(),
+});
+export const adminUserSchema = accountSchema.extend({
+  banned: z.boolean(),
+  createdAt: z.number(),
+  lastLoginAt: z.number().nullable(),
+});
+export const adminRoomSchema = z.object({
+  code: z.string(),
+  mediaUrl: z.string().nullable(),
+  kind: mediaKindSchema.nullable(),
+  paused: z.boolean(),
+  hostOnlyControl: z.boolean(),
+  people: z.array(z.object({ userId: z.string(), nickname: z.string(), email: z.string().nullable(), isHost: z.boolean() })),
+});
 
 // ---------- inferred types ----------
 export type MediaKind = z.infer<typeof mediaKindSchema>;
@@ -233,3 +283,8 @@ export type BridgeReply<T> = Ack<T, BridgeErrorCode>;
 export type WpHandoffMessage = z.infer<typeof wpHandoffSchema>;
 export type WpPingReply = z.infer<typeof wpPingReplySchema>;
 export type WpHandoffReply = z.infer<typeof wpHandoffReplySchema>;
+
+export type Account = z.infer<typeof accountSchema>;
+export type AdminStats = z.infer<typeof adminStatsSchema>;
+export type AdminUser = z.infer<typeof adminUserSchema>;
+export type AdminRoom = z.infer<typeof adminRoomSchema>;

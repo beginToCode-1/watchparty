@@ -1,5 +1,7 @@
 import { Redis } from 'ioredis';
 import { buildApp, type Lifecycle } from './app.js';
+import { Accounts } from './auth/accounts.js';
+import { registerAdminRoutes } from './auth/admin.js';
 import { env } from './env.js';
 import { attachSocket } from './socket/index.js';
 import { MemoryStore } from './store/memory.js';
@@ -18,9 +20,14 @@ if (env.REDIS_URL) {
   store = new MemoryStore(env.ROOM_TTL_SECONDS);
 }
 
+const accounts = new Accounts(env.DB_PATH);
+const prune = setInterval(() => accounts.pruneSessions(), 3_600_000);
+prune.unref();
+
 const lifecycle: Lifecycle = { shuttingDown: false };
-const app = await buildApp({ env, store, lifecycle });
-const sockets = attachSocket(app.server, { store, env, log: app.log }, adapter);
+const app = await buildApp({ env, store, accounts, lifecycle });
+const sockets = attachSocket(app.server, { store, env, accounts, log: app.log }, adapter);
+registerAdminRoutes(app, { env, accounts, io: sockets.io, store });
 
 try {
   await app.listen({ port: env.PORT, host: env.HOST });
@@ -38,6 +45,7 @@ async function shutdown(signal: string): Promise<void> {
   await sockets.close(); // bounded by the force-exit above
   await app.close();
   await store.close();
+  accounts.close();
   if (adapter) await Promise.allSettled([adapter.pub.quit(), adapter.sub.quit()]);
   process.exit(0);
 }

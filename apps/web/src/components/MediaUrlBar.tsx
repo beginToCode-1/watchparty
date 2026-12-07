@@ -74,7 +74,7 @@ export function MediaUrlBar() {
           maxLength={MEDIA_URL_MAX}
           inputMode="url"
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a YouTube, .m3u8, .mp4, Netflix or any page link"
+          placeholder="Paste a YouTube, .m3u8, .mp4, Prime Video or any page link"
         />
         <button type="submit" className="btn-primary" disabled={!usable || busy || !control}>
           Play now

@@ -50,9 +50,11 @@ export interface ServerToClientEvents {
 // Server-to-server events (redis adapter `serverSideEmit`): none are used.
 export type InterServerEvents = Record<never, never>;
 
-// `socket.data` on the server. Set on connection (`ip`) and on create/join (the rest).
+// `socket.data` on the server. Set on connection (`ip`, `accountId`) and on create/join (the rest).
 export interface SocketData {
   ip: string;
+  /** Logged-in account (set by the auth middleware before 'connection'). */
+  accountId: string;
   userId?: string;
   roomCode?: string;
   nickname?: string;

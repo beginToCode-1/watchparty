@@ -17,6 +17,8 @@ export const SESSION_KEY = 'wp:session';
 export const NICKNAME_KEY = 'wp:nickname';
 export const COLLAPSED_KEY = 'wp:sidebarCollapsed';
 export const SERVER_KEY = 'wp:server';
+/** Socket token for one server (chrome.storage.session): from the web app's handoff or POST /api/auth/token. */
+export const TOKEN_KEY = 'wp:token';
 export const ALL_SITES = ['https://*/*', 'http://*/*'];
 export const DYNAMIC_SCRIPT_ID = 'wp-all';
 
@@ -31,6 +33,9 @@ export const sessionSchema = z.object({
   createdAt: z.number().int(),
 });
 export type Session = z.infer<typeof sessionSchema>;
+
+export const storedTokenSchema = z.object({ serverUrl: serverUrlSchema, token: z.string(), expiresAt: z.number() });
+export const tokenReplySchema = z.object({ token: z.string() });
 
 export const sessionSetSchema = z.object({
   type: z.literal('WP_SESSION_SET'),
@@ -47,7 +52,7 @@ export const internalMessageSchema = z.discriminatedUnion('type', [
   sessionSetSchema,
   z.object({ type: z.literal('WP_SESSION_CLEAR') }),
   z.object({ type: z.literal('WP_SIDEBAR_TOGGLE') }),
-  z.object({ type: z.literal('WP_MAIN_BRIDGE') }),
+  z.object({ type: z.literal('WP_TOKEN'), serverUrl: serverUrlSchema }),
 ]);
 export type InternalMessage = z.infer<typeof internalMessageSchema>;
 
@@ -105,7 +110,7 @@ export function sameSite(a: string, b: string): boolean {
   }
 }
 
-/** Same page for sync purposes: origin + path. ponytail: ignores the query (Netflix adds ?trackId=); add per-site
+/** Same page for sync purposes: origin + path. ponytail: ignores the query (tracking params like ?trackId=); add per-site
  *  significant params (YouTube `v`) if a Mode B attempt on such a site ever needs it. */
 export function samePage(a: string, b: string): boolean {
   try {

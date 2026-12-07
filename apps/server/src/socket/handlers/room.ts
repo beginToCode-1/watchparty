@@ -140,6 +140,7 @@ export function registerRoomHandlers(ctx: Ctx): void {
       if (!(await store.createRoom({ meta, state, buffer: emptyBuffer() }, host))) continue;
       bind(socket, code, userId, nickname);
       await abortIfGone(ctx, code, userId);
+      ctx.accounts.bump('rooms_created');
       after(() => socket.emit('room:settings', { hostOnlyControl: false }));
       return { roomCode: code, userId, state, participants: toWire([host], userId) };
     }
@@ -167,6 +168,7 @@ export function registerRoomHandlers(ctx: Ctx): void {
     const nickname = sanitizeNickname(p.nickname);
     if (!nickname) throw new AppError('INVALID_PAYLOAD', 'nickname: invalid after sanitizing');
     const code = p.roomCode;
+    if (ctx.accounts.isKicked(code, socket.data.accountId)) throw new AppError('FORBIDDEN', 'You were removed from this room.');
 
     await leaveCurrent(ctx);
     await reconcile(ctx, code);

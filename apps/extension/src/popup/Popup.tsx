@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
+  UNAUTHORIZED,
   nicknameSchema,
   roomCodeSchema,
   serverUrlSchema,
@@ -18,6 +19,7 @@ import {
   sendToTab,
   sessionSchema,
   stripHash,
+  tokenReplySchema,
   webUrlFor,
   type Session,
 } from '../bridge';
@@ -38,17 +40,20 @@ type Health = 'checking' | 'up' | 'down';
  * Creates a room for `mediaUrl` on a short-lived socket and leaves it again. The room survives empty (contract D6)
  * and the content script's join makes this tab's user the host (first joiner of an empty room).
  */
-function createRoom(serverUrl: string, nickname: string, mediaUrl: string): Promise<string> {
+async function createRoom(serverUrl: string, nickname: string, mediaUrl: string): Promise<string> {
+  const auth = await sendToBackground({ type: 'WP_TOKEN', serverUrl }, tokenReplySchema);
+  if (!auth.ok) throw new Error(auth.error.message);
   const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(serverUrl, {
     transports: ['websocket'],
     reconnection: false,
     timeout: CREATE_TIMEOUT_MS,
+    auth: { token: auth.data.token },
   });
   return new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('The server did not answer')), CREATE_TIMEOUT_MS);
-    socket.on('connect_error', () => {
+    socket.on('connect_error', (err) => {
       clearTimeout(timer);
-      reject(new Error('Cannot reach the WatchParty server'));
+      reject(new Error(err.message === UNAUTHORIZED ? 'Log in on the WatchParty website first.' : 'Cannot reach the WatchParty server'));
     });
     socket.emit('room:create', { nickname, mediaUrl }, (res) => {
       clearTimeout(timer);

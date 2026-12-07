@@ -1,8 +1,12 @@
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { proxyList } from './lib/rateLimit.js';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
+// The working directory's .env, then apps/server/.env (pnpm party runs from the repo root). Neither overrides
+// variables already set in the environment.
+const OWN_ENV = fileURLToPath(new URL('../.env', import.meta.url));
+for (const file of new Set(['.env', OWN_ENV])) if (existsSync(file)) process.loadEnvFile(file);
 
 const list = (fallback: string) =>
   z
@@ -15,16 +19,42 @@ const list = (fallback: string) =>
         .filter(Boolean),
     );
 
+const optional = z
+  .string()
+  .trim()
+  .optional()
+  .transform((s) => (s ? s : undefined));
+
+/** An http(s) origin (scheme + host + port), for redirect targets. */
+const origin = optional.transform((s, ctx) => {
+  if (!s) return undefined;
+  const u = URL.parse(s);
+  if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) {
+    ctx.addIssue({ code: 'custom', message: 'must be an http(s) origin, e.g. https://watch.example.com' });
+    return z.NEVER;
+  }
+  return u.origin;
+});
+
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65_535).default(4000),
   HOST: z.string().min(1).default('0.0.0.0'),
   CORS_ORIGINS: list('http://localhost:3000'),
   EXTENSION_IDS: list('kgeaggokfampiakpipghoaeockijhbai'), // pinned by the extension manifest `key`
-  REDIS_URL: z
-    .string()
-    .trim()
-    .optional()
-    .transform((s) => (s ? s : undefined)),
+  REDIS_URL: optional,
+  // Accounts database (SQLite file). Default: apps/server/data/watchparty.db.
+  DB_PATH: optional.transform((s) => s ?? fileURLToPath(new URL('../data/watchparty.db', import.meta.url))),
+  // Where browsers reach this server (Google redirect URI = PUBLIC_URL/api/auth/google/callback), and the web app
+  // (after Google login). WEB_URL defaults to PUBLIC_URL (same origin).
+  PUBLIC_URL: origin,
+  WEB_URL: origin,
+  // Google sign-in: both set, plus PUBLIC_URL, or the button is hidden.
+  GOOGLE_CLIENT_ID: optional,
+  GOOGLE_CLIENT_SECRET: optional,
+  // Admin login (pnpm admin:setup writes these). Any unset => /api/admin answers 404.
+  ADMIN_USERNAME: optional,
+  ADMIN_PASSWORD_HASH: optional,
+  ADMIN_TOTP_SECRET: optional,
   // Same-origin gateway: unmatched requests are proxied to the Next.js app (one tunnel, one origin). Origin only.
   WEB_UPSTREAM: z
     .string()

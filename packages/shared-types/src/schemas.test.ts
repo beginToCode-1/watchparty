@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import {
+  adminLoginSchema,
   chatSendSchema,
+  loginSchema,
+  safeNextPath,
+  signupSchema,
   DRM_PROVIDERS,
   externalMessageSchema,
   filterCode,
@@ -28,8 +32,9 @@ test('constants', () => {
   assert.equal(ROOM_CODE_ALPHABET.length, 32);
   assert.equal(ROOM_CODE_LENGTH, 6);
   assert.doesNotMatch(ROOM_CODE_ALPHABET, /[0O1I]/);
-  assert.equal(DRM_PROVIDERS.length, 14);
-  assert.ok(PROVIDER_MATCHES.includes('https://*.netflix.com/*'));
+  assert.equal(DRM_PROVIDERS.length, 13);
+  assert.ok(PROVIDER_MATCHES.includes('https://*.primevideo.com/*'));
+  assert.ok(!PROVIDER_MATCHES.some((m) => m.includes('netflix')));
   assert.ok(PROVIDER_MATCHES.includes('https://www.amazon.com.mx/gp/video/*'));
   const amazon = DRM_PROVIDERS.find((p) => p.key === 'amazon');
   assert.ok(amazon);
@@ -117,15 +122,24 @@ test('playback state', () => {
 
 test('extension bridge handoff accepts only http(s) media', () => {
   const base = { type: 'WP_HANDOFF', roomCode: 'abc23k', nickname: 'Ann', serverUrl: 'https://x.trycloudflare.com/room/ABC' };
-  const ok = externalMessageSchema.safeParse({ ...base, mediaUrl: 'https://www.netflix.com/watch/1' });
+  const ok = externalMessageSchema.safeParse({ ...base, mediaUrl: 'https://www.primevideo.com/detail/1' });
   assert.equal(ok.success && ok.data.type === 'WP_HANDOFF' && ok.data.serverUrl, 'https://x.trycloudflare.com');
   for (const mediaUrl of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'not a url']) {
     assert.equal(externalMessageSchema.safeParse({ ...base, mediaUrl }).success, false, mediaUrl);
   }
   for (const serverUrl of ['javascript:alert(1)', 'ws://x.io', undefined]) {
-    const m = { ...base, serverUrl, mediaUrl: 'https://www.netflix.com/watch/1' };
+    const m = { ...base, serverUrl, mediaUrl: 'https://www.primevideo.com/detail/1' };
     assert.equal(externalMessageSchema.safeParse(m).success, false, String(serverUrl));
   }
   assert.equal(externalMessageSchema.safeParse({ type: 'WP_PING' }).success, true);
   assert.equal(externalMessageSchema.safeParse({ type: 'WP_NOPE' }).success, false);
+});
+
+test('account schemas and next= redirect guard', () => {
+  assert.equal(signupSchema.safeParse({ email: ' A@B.co ', password: 'longenough', name: 'Ann' }).success, true);
+  assert.equal(signupSchema.safeParse({ email: 'a@b.co', password: 'short', name: 'Ann' }).success, false);
+  assert.equal(loginSchema.parse({ email: 'Ann@X.io', password: 'x' }).email, 'ann@x.io');
+  assert.equal(adminLoginSchema.safeParse({ username: 'a', password: 'p', code: '12345' }).success, false);
+  for (const ok of ['/', '/room/K7QX2M', '/admin?x=1']) assert.equal(safeNextPath(ok), ok);
+  for (const bad of ['//evil.io', 'https://evil.io', '/\\evil.io', '', null, undefined]) assert.equal(safeNextPath(bad), '/');
 });

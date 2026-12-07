@@ -60,7 +60,18 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # X-Forwarded-For is believed only from these peers: loopback + the backend network (nginx as a compose service).
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/8,::1/128,172.30.0.0/24}
-    ports: ["127.0.0.1:4000:4000"]             # dev only, host loopback; in production remove and reach via nginx (enables --scale server=N)
+      # Accounts (SQLite on the volume below) and logins. See README "Accounts and admin".
+      DB_PATH: /app/data/watchparty.db
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      WEB_URL: ${WEB_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+    volumes: ["accounts:/app/data"]
+    # Dev only, host loopback; in production remove and reach via nginx. One instance only: accounts are a SQLite file.
+    ports: ["127.0.0.1:4000:4000"]
     depends_on:
       redis: { condition: service_healthy }
     healthcheck:
@@ -89,6 +100,7 @@ services:
 
 volumes:
   redis-data:
+  accounts:
 
 networks:
   backend:

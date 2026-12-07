@@ -9,7 +9,6 @@ import { useRoom } from '@/store/room';
 import { Spinner } from './ModeBadge';
 
 const PROVIDER_NAMES: Record<DrmProvider, string> = {
-  netflix: 'Netflix',
   primevideo: 'Prime Video',
   amazon: 'Prime Video',
   disneyplus: 'Disney+',
